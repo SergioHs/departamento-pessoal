@@ -2,7 +2,9 @@ package com.experiment.departamentopessoal.shared.web;
 
 import com.experiment.departamentopessoal.auth.application.InvalidCredentialsException;
 import com.experiment.departamentopessoal.auth.application.TooManyLoginAttemptsException;
+import com.experiment.departamentopessoal.payroll.domain.PayrollStateConflictException;
 import com.experiment.departamentopessoal.shared.application.ResourceNotFoundException;
+import jakarta.validation.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
@@ -38,6 +40,11 @@ public class ApiExceptionHandler {
         return ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, exception.getMessage());
     }
 
+    @ExceptionHandler(PayrollStateConflictException.class)
+    ProblemDetail handlePayrollConflict(PayrollStateConflictException exception) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, exception.getMessage());
+    }
+
     @ExceptionHandler(MethodArgumentNotValidException.class)
     ProblemDetail handleValidation(MethodArgumentNotValidException exception) {
         ProblemDetail problemDetail = ProblemDetail.forStatus(HttpStatus.BAD_REQUEST);
@@ -47,6 +54,11 @@ public class ApiExceptionHandler {
                 .forEach(error -> errors.put(error.getField(), error.getDefaultMessage()));
         problemDetail.setProperty("errors", errors);
         return problemDetail;
+    }
+
+    @ExceptionHandler(ConstraintViolationException.class)
+    ProblemDetail handleConstraintViolation(ConstraintViolationException exception) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "Parâmetros inválidos");
     }
 
     @ExceptionHandler({IllegalArgumentException.class, DataIntegrityViolationException.class})
