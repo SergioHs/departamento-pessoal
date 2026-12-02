@@ -10,5 +10,9 @@ import java.util.UUID;
 public interface WorkerRepository extends JpaRepository<Worker, UUID> {
     Page<Worker> findByFullNameContainingIgnoreCase(String fullName, Pageable pageable);
 
+    Page<Worker> findByActive(boolean active, Pageable pageable);
+
+    Page<Worker> findByFullNameContainingIgnoreCaseAndActive(String fullName, boolean active, Pageable pageable);
+
     Optional<Worker> findByIdAndCompany_Id(UUID id, UUID companyId);
 }

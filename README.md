@@ -38,6 +38,14 @@ mvn spring-boot:run
 - `GET/POST/PUT/DELETE /api/v1/companies`
 - `GET/POST/PUT/DELETE /api/v1/workers`
 
+`GET /api/v1/workers` aceita os filtros opcionais `name` e `active`. `name`
+busca parte do nome sem diferenciar maiúsculas/minúsculas e remove espaços nas
+extremidades; se ambos os filtros forem informados, eles são combinados. `active`
+aceita `true` ou `false`; sem esse parâmetro, a listagem inclui colaboradores
+ativos e inativos. Um valor inválido para `active` retorna HTTP 400. A listagem
+filtra antes de paginar; por padrão usa `page=0` e `size=20`, limitando `size`
+a 100. Exemplo: `GET /api/v1/workers?name=ana&active=true`.
+
 ## Folha — primeiro corte de simulação
 
 Este módulo é **SOMENTE SIMULAÇÃO**. Não é apto a pagamento nem a obrigações legais,

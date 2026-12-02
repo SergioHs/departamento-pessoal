@@ -40,6 +40,7 @@ public class WorkerController {
     @GetMapping
     public Page<WorkerResponse> list(
             @RequestParam(required = false) String name,
+            @RequestParam(required = false) Boolean active,
             @PageableDefault(size = 20) Pageable pageable
     ) {
         Pageable safePageable = PageRequest.of(
@@ -47,7 +48,7 @@ public class WorkerController {
                 Math.min(pageable.getPageSize(), MAX_PAGE_SIZE),
                 pageable.getSort()
         );
-        return workerService.list(name, safePageable);
+        return workerService.list(name, active, safePageable);
     }
 
     @GetMapping("/{id}")

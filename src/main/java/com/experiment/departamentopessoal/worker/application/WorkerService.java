@@ -62,12 +62,23 @@ public class WorkerService {
     }
 
     @Transactional(readOnly = true)
-    public Page<WorkerResponse> list(String name, Pageable pageable) {
-        if (name == null || name.isBlank()) {
-            return workerRepository.findAll(pageable).map(this::toResponse);
+    public Page<WorkerResponse> list(String name, Boolean active, Pageable pageable) {
+        boolean hasName = name != null && !name.isBlank();
+        String normalizedName = hasName ? name.trim() : null;
+
+        if (normalizedName != null && active != null) {
+            return workerRepository.findByFullNameContainingIgnoreCaseAndActive(
+                    normalizedName, active, pageable
+            ).map(this::toResponse);
         }
-        return workerRepository.findByFullNameContainingIgnoreCase(name.trim(), pageable)
-                .map(this::toResponse);
+        if (normalizedName != null) {
+            return workerRepository.findByFullNameContainingIgnoreCase(normalizedName, pageable)
+                    .map(this::toResponse);
+        }
+        if (active != null) {
+            return workerRepository.findByActive(active, pageable).map(this::toResponse);
+        }
+        return workerRepository.findAll(pageable).map(this::toResponse);
     }
 
     @Transactional(readOnly = true)
