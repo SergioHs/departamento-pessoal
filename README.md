@@ -117,3 +117,109 @@ incidências, processamento por trabalhador, exportação ou integração extern
 Correções posteriores exigem desenho de ajuste/auditoria antes de serem
 implementadas. A revisão por role não substitui controles de segregação de
 funções do processo de DP.
+
+## Rescisão contratual — MVP de simulação
+
+**SOMENTE SIMULAÇÃO:** não é apta a pagamento ou obrigações legais, fiscais ou
+trabalhistas. Não verifica elegibilidade nem calcula INSS, IRRF, FGTS ou multas.
+Os dados e resultados precisam de revisão profissional; não representam cálculo
+rescisório legal completo. O tipo informado não altera as fórmulas.
+
+Os endpoints exigem JWT com role `ADMIN` ou `DP`; `companyId` vem exclusivamente
+do token e não integra o corpo. Consultas e mutações são isoladas por empresa,
+inclusive para ADMIN. Rescisão ou trabalhador de outra empresa retornam 404;
+filtro por trabalhador também exige trabalhador existente na empresa.
+
+- `POST /api/v1/terminations`: cria simulação aberta.
+- `GET /api/v1/terminations`: lista paginada da empresa; `?workerId=<uuid>` é
+  opcional e filtra dentro da empresa do token. A paginação usa `page=0` e
+  `size=20` por padrão; `page` não pode ser negativo e `size` deve estar entre
+  1 e 100. O offset `(long) page * size` não pode exceder 100000. A ordenação é
+  estável por criação e identificador. A resposta contém `content`, `page`,
+  `size`, `totalElements` e `totalPages`. Parâmetros inválidos ou offset acima
+  do limite retornam HTTP 400. Exemplo:
+  `GET /api/v1/terminations?workerId=<uuid>&page=0&size=20`.
+- `GET /api/v1/terminations/{id}`: consulta uma simulação.
+- `PUT /api/v1/terminations/{id}`: substitui todos os dados de uma aberta.
+- `POST /api/v1/terminations/{id}/close`: fecha e sela snapshot.
+
+Exemplo de corpo obrigatório para criação e substituição:
+
+```json
+{
+  "workerId": "<uuid>",
+  "terminationDate": "2026-11-30",
+  "terminationType": "DISPENSA_SEM_JUSTA_CAUSA",
+  "referenceSalary": 3000.00,
+  "workedDays": 15,
+  "thirteenthMonths": 11,
+  "vacationMonths": 6,
+  "vacationDays": 0,
+  "noticeDays": 30,
+  "otherEarnings": 0.00,
+  "otherDeductions": 100.00
+}
+```
+
+Tipos aceitos: `DISPENSA_SEM_JUSTA_CAUSA`, `PEDIDO_DE_DEMISSAO`,
+`JUSTA_CAUSA`, `ACORDO_MUTUO`, `TERMINO_DE_CONTRATO`. A data deve ser igual
+ou posterior à admissão. Salário de referência é positivo; outros valores
+monetários são não negativos. Todos cabem em decimal(19,2), com no máximo duas
+casas. Dias trabalhados e de férias vão de 0 a 30, meses de 0 a 12 e dias de
+aviso de 0 a 90. Salário e períodos são confirmados no request, nunca inferidos
+do cadastro. `Worker.active` não é alterado.
+
+Cada componente é arredondado para duas casas com HALF_UP, antes da soma:
+
+- `saldoSalario = referenceSalary * workedDays / 30`
+- `decimoTerceiro = referenceSalary * thirteenthMonths / 12`
+- `feriasProporcionais = referenceSalary * vacationMonths / 12`
+- `adicionalFeriasProporcionais = feriasProporcionais / 3`
+- `feriasAbono = referenceSalary * vacationDays / 30`
+- `adicionalFeriasAbono = feriasAbono / 3`
+- `avisoIndenizado = referenceSalary * noticeDays / 30`
+
+`earningsTotal` soma os sete componentes e `otherEarnings`; `deductionsTotal`
+é `otherDeductions`; `netTotal` é a diferença e pode ser negativo. Totais fora
+de decimal(19,2) são rejeitados.
+
+A resposta contém id, trabalhador e nome, todos os campos de entrada, os sete
+componentes acima, os três totais, `status`, `calculationVersion`, `version`,
+`closedAt`, `snapshot`, `simulationOnly: true` e `disclaimer`. Exemplo parcial
+para o corpo acima:
+
+```json
+{
+  "status": "ABERTA",
+  "saldoSalario": 1500.00,
+  "decimoTerceiro": 2750.00,
+  "feriasProporcionais": 1500.00,
+  "adicionalFeriasProporcionais": 500.00,
+  "feriasAbono": 0.00,
+  "adicionalFeriasAbono": 0.00,
+  "avisoIndenizado": 3000.00,
+  "earningsTotal": 9250.00,
+  "deductionsTotal": 100.00,
+  "netTotal": 9150.00,
+  "calculationVersion": 1,
+  "closedAt": null,
+  "snapshot": null,
+  "simulationOnly": true,
+  "disclaimer": "SOMENTE SIMULAÇÃO — não apta a pagamento ou obrigações legais, fiscais ou trabalhistas."
+}
+```
+
+Criação e substituição recalculam os valores e incrementam `calculationVersion`;
+`version` é a versão otimista da entidade. Apenas uma rescisão `ABERTA` por
+empresa e trabalhador é permitida; após fechamento pode ser criada outra.
+Bloqueios pessimistas serializam mutações por empresa e o banco impõe unicidade
+da aberta e associação trabalhador/empresa. Fechamento registra entradas, nome
+do trabalhador, componentes, totais, versão, data e aviso no snapshot JSON;
+fechada não pode ser editada nem fechada novamente (409). O nome na resposta
+fechada vem do snapshot; aberta usa o cadastro atual. Referências impedem a
+exclusão ou transferência do trabalhador enquanto houver histórico associado.
+Dados inválidos ou totais excedidos retornam 400, sem autenticação 401 e role
+inadequada 403. Não há reabertura, ajustes auditados, cálculo de incidências,
+pagamento nem integração externa.
+A data de admissão é validada na criação e substituição; alterações posteriores
+no cadastro do trabalhador não recalculam nem revalidam simulações existentes.
