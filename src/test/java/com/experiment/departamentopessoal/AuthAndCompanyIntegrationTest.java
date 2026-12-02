@@ -137,6 +137,85 @@ class AuthAndCompanyIntegrationTest {
     }
 
     @Test
+    void shouldFilterWorkersByActiveStatus() throws Exception {
+        String token = loginToken();
+        createWorker(token, "Maria Oliveira", "12345678901");
+        UUID inactiveWorkerId = createWorker(token, "Joao Santos", "12345678902");
+        deactivateWorker(token, inactiveWorkerId);
+
+        HttpResponse<String> activeResponse = send("GET", "/api/v1/workers?active=true", null, bearerHeaders(token));
+        HttpResponse<String> inactiveResponse = send("GET", "/api/v1/workers?active=false", null, bearerHeaders(token));
+
+        assertThat(activeResponse.statusCode()).isEqualTo(200);
+        assertThat(activeResponse.body()).contains("\"fullName\":\"Maria Oliveira\"", "\"active\":true");
+        assertThat(activeResponse.body()).doesNotContain("\"fullName\":\"Joao Santos\"");
+        assertThat(inactiveResponse.statusCode()).isEqualTo(200);
+        assertThat(inactiveResponse.body()).contains("\"fullName\":\"Joao Santos\"", "\"active\":false");
+        assertThat(inactiveResponse.body()).doesNotContain("\"fullName\":\"Maria Oliveira\"");
+    }
+
+    @Test
+    void shouldIncludeActiveAndInactiveWorkersWhenActiveFilterIsAbsent() throws Exception {
+        String token = loginToken();
+        createWorker(token, "Maria Oliveira", "12345678901");
+        UUID inactiveWorkerId = createWorker(token, "Joao Santos", "12345678902");
+        deactivateWorker(token, inactiveWorkerId);
+
+        HttpResponse<String> response = send("GET", "/api/v1/workers", null, bearerHeaders(token));
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.body()).contains("\"fullName\":\"Maria Oliveira\"", "\"active\":true",
+                "\"fullName\":\"Joao Santos\"", "\"active\":false");
+        assertThat(response.body()).contains("\"totalElements\":2");
+    }
+
+    @Test
+    void shouldCombineWorkerNameAndActiveFiltersWithAnd() throws Exception {
+        String token = loginToken();
+        createWorker(token, "Maria Oliveira", "12345678901");
+        UUID inactiveMariaId = createWorker(token, "Maria Santos", "12345678902");
+        createWorker(token, "Joao Oliveira", "12345678903");
+        deactivateWorker(token, inactiveMariaId);
+
+        HttpResponse<String> response = send("GET", "/api/v1/workers?name=Maria&active=true", null, bearerHeaders(token));
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.body()).contains("\"fullName\":\"Maria Oliveira\"", "\"active\":true");
+        assertThat(response.body()).doesNotContain("\"fullName\":\"Maria Santos\"", "\"fullName\":\"Joao Oliveira\"");
+        assertThat(response.body()).contains("\"totalElements\":1");
+    }
+
+    @Test
+    void shouldPaginateAfterFilteringWorkersByActiveStatus() throws Exception {
+        String token = loginToken();
+        UUID firstInactiveId = createWorker(token, "Maria Oliveira", "12345678901");
+        createWorker(token, "Joao Santos", "12345678902");
+        UUID secondInactiveId = createWorker(token, "Ana Costa", "12345678903");
+        createWorker(token, "Pedro Lima", "12345678904");
+        deactivateWorker(token, firstInactiveId);
+        deactivateWorker(token, secondInactiveId);
+
+        HttpResponse<String> firstPage = send("GET", "/api/v1/workers?active=false&page=0&size=1", null, bearerHeaders(token));
+        HttpResponse<String> secondPage = send("GET", "/api/v1/workers?active=false&page=1&size=1", null, bearerHeaders(token));
+
+        assertThat(firstPage.statusCode()).isEqualTo(200);
+        assertThat(firstPage.body()).contains("\"size\":1", "\"number\":0", "\"totalElements\":2", "\"numberOfElements\":1",
+                "\"active\":false");
+        assertThat(secondPage.statusCode()).isEqualTo(200);
+        assertThat(secondPage.body()).contains("\"size\":1", "\"number\":1", "\"totalElements\":2", "\"numberOfElements\":1",
+                "\"active\":false");
+    }
+
+    @Test
+    void shouldRejectInvalidActiveFilter() throws Exception {
+        String token = loginToken();
+
+        HttpResponse<String> response = send("GET", "/api/v1/workers?active=not-a-boolean", null, bearerHeaders(token));
+
+        assertThat(response.statusCode()).isEqualTo(400);
+    }
+
+    @Test
     void shouldReturnEmptyPageWhenWorkerNameDoesNotMatch() throws Exception {
         String token = loginToken();
         createWorker(token, "Maria Oliveira", "12345678901");
@@ -181,8 +260,16 @@ class AuthAndCompanyIntegrationTest {
         assertThat(response.body()).contains("\"size\":20", "\"number\":0", "\"totalElements\":1");
     }
 
-    private void createWorker(String token, String name, String cpf) throws Exception {
+    private UUID createWorker(String token, String name, String cpf) throws Exception {
         HttpResponse<String> response = send("POST", "/api/v1/workers", workerJson(companyId, name, cpf), bearerHeaders(token));
+        assertThat(response.statusCode()).isEqualTo(200);
+        Matcher matcher = Pattern.compile("\"id\":\"([^\"]+)\"").matcher(response.body());
+        assertThat(matcher.find()).isTrue();
+        return UUID.fromString(matcher.group(1));
+    }
+
+    private void deactivateWorker(String token, UUID workerId) throws Exception {
+        HttpResponse<String> response = send("DELETE", "/api/v1/workers/" + workerId, null, bearerHeaders(token));
         assertThat(response.statusCode()).isEqualTo(200);
     }
 
