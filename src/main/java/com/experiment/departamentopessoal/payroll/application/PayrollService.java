@@ -7,6 +7,7 @@ import com.experiment.departamentopessoal.payroll.api.PayrollEntryRequest;
 import com.experiment.departamentopessoal.payroll.api.PayrollEntryResponse;
 import com.experiment.departamentopessoal.payroll.api.PayrollResponse;
 import com.experiment.departamentopessoal.payroll.api.PayrollSnapshot;
+import com.experiment.departamentopessoal.payroll.api.PayrollSummaryResponse;
 import com.experiment.departamentopessoal.payroll.domain.PayrollEntry;
 import com.experiment.departamentopessoal.payroll.domain.PayrollEntryRepository;
 import com.experiment.departamentopessoal.payroll.domain.PayrollEntryType;
@@ -19,6 +20,8 @@ import com.experiment.departamentopessoal.worker.domain.Worker;
 import com.experiment.departamentopessoal.worker.domain.WorkerRepository;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.core.JacksonException;
@@ -75,6 +78,15 @@ public class PayrollService {
         PayrollSheet sheet = sheetRepository.findByCompany_IdAndYearAndMonth(companyId, year, month)
                 .orElseThrow(() -> new ResourceNotFoundException("Folha não encontrada"));
         return toResponse(sheet);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<PayrollSummaryResponse> listByYear(UUID companyId, int year,
+                                                   PayrollStatus status, Pageable pageable) {
+        Page<PayrollSheet> sheets = status == null
+                ? sheetRepository.findAllByCompany_IdAndYear(companyId, year, pageable)
+                : sheetRepository.findAllByCompany_IdAndYearAndStatus(companyId, year, status, pageable);
+        return sheets.map(this::toSummaryResponse);
     }
 
     @Transactional(readOnly = true)
@@ -221,6 +233,20 @@ public class PayrollService {
                 snapshot,
                 true,
                 DISCLAIMER
+        );
+    }
+
+    private PayrollSummaryResponse toSummaryResponse(PayrollSheet sheet) {
+        return new PayrollSummaryResponse(
+                sheet.getId(),
+                sheet.getYear(),
+                sheet.getMonth(),
+                sheet.getStatus(),
+                sheet.getCalculationVersion(),
+                sheet.getEarningsTotal(),
+                sheet.getDeductionsTotal(),
+                sheet.getNetTotal(),
+                sheet.getClosedAt()
         );
     }
 
