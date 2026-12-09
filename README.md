@@ -59,7 +59,20 @@ obtida do claim `companyId` do token, inclusive para `ADMIN`; o cliente não env
 folha regular por empresa e competência. O banco também impõe a unicidade.
 
 - `POST /api/v1/payrolls` — cria folha aberta. Exemplo: `{"year":2026,"month":11}`.
-- `GET /api/v1/payrolls?year=2026&month=11` — consulta pela competência.
+- `GET /api/v1/payrolls?year=2026&month=11` — consulta pela competência e mantém
+  a resposta completa, incluindo lançamentos e snapshot quando houver.
+- `GET /api/v1/payrolls?year=2026` — histórico paginado da empresa do token,
+  resumido (sem lançamentos nem snapshot). `year` é obrigatório para o histórico;
+  `month` sem `year` retorna HTTP 400. Filtros opcionais: `status` (`ABERTA`,
+  `PREVIA`, `CONFERIDA` ou `FECHADA`), `page` (padrão `0`) e `size` (padrão
+  `20`, mínimo `1`); `size` solicitado acima de `100` é limitado a `100`.
+  `page` negativo ou `size` abaixo de `1` retorna HTTP 400, assim como status
+  inválido. A ordem é fixa por mês
+  decrescente. A resposta contém
+  `content` com `id`, `year`, `month`, `status`, `calculationVersion`,
+  `earningsTotal`, `deductionsTotal`, `netTotal` e `closedAt`, além de `page`,
+  `size`, `totalElements` e `totalPages`. Exemplo:
+  `GET /api/v1/payrolls?year=2026&status=FECHADA&page=0&size=20`.
 - `GET /api/v1/payrolls/{id}` — consulta a folha no escopo da empresa do token.
 - `POST /api/v1/payrolls/{id}/entries` — inclui lançamento manual.
 - `PUT /api/v1/payrolls/{id}/entries/{entryId}` — altera lançamento aberto.

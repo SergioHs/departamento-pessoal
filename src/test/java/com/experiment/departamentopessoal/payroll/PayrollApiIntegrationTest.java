@@ -26,6 +26,8 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Matcher;
@@ -57,6 +59,7 @@ class PayrollApiIntegrationTest {
     private final HttpClient client = HttpClient.newHttpClient();
     private UUID workerId;
     private UUID otherWorkerId;
+    private UUID otherCompanyId;
     private String adminToken;
     private String dpToken;
     private String otherToken;
@@ -67,6 +70,7 @@ class PayrollApiIntegrationTest {
         cleanUp();
         Company company = companies.save(new Company("Empresa A", null, true));
         Company other = companies.save(new Company("Empresa B", null, true));
+        otherCompanyId = other.getId();
         workerId = workers.save(worker(company, "Colaborador A", "11111111111")).getId();
         otherWorkerId = workers.save(worker(other, "Colaborador B", "22222222222")).getId();
         createUser(company, ADMIN_EMAIL, UserRole.ADMIN);
@@ -203,6 +207,141 @@ class PayrollApiIntegrationTest {
     }
 
     @Test
+    void returnsAnnualHistoryAsPagedCompanyScopedSummariesInDescendingMonthOrder() throws Exception {
+        UUID openId = createPayroll(adminToken, 2026, 1);
+        UUID previewId = createPayrollWithStatus(adminToken, 2026, 2, "PREVIA");
+        UUID checkedId = createPayrollWithStatus(adminToken, 2026, 3, "CONFERIDA");
+        UUID closedId = createPayrollWithStatus(adminToken, 2026, 4, "FECHADA");
+        UUID previousYearId = createPayroll(adminToken, 2025, 12);
+        UUID otherCompanyPayrollId = createPayroll(otherToken, 2026, 12);
+
+        assertStatus(send("GET", BASE + "?year=2026", null, null), HttpStatus.UNAUTHORIZED);
+        assertStatus(send("GET", BASE + "?year=2026", null, managerToken), HttpStatus.FORBIDDEN);
+
+        HttpResponse<String> firstPage = send("GET", BASE + "?year=2026&page=0&size=2", null, adminToken);
+        assertStatus(firstPage, HttpStatus.OK);
+        assertThat(firstPage.body()).contains("\"page\":0", "\"size\":2", "\"totalElements\":4",
+                "\"totalPages\":2", "\"content\":[",
+                "\"status\":\"FECHADA\"", "\"status\":\"CONFERIDA\"",
+                closedId.toString(), checkedId.toString());
+        assertThat(firstPage.body().indexOf(closedId.toString()))
+                .isLessThan(firstPage.body().indexOf(checkedId.toString()));
+        assertThat(firstPage.body()).doesNotContain(openId.toString(), previewId.toString(),
+                previousYearId.toString(), otherCompanyPayrollId.toString(), "\"entries\"", "\"snapshot\"");
+
+        HttpResponse<String> secondPage = send("GET", BASE + "?year=2026&page=1&size=2", null, adminToken);
+        assertStatus(secondPage, HttpStatus.OK);
+        assertThat(secondPage.body()).contains("\"page\":1", "\"size\":2", "\"totalElements\":4",
+                "\"totalPages\":2", "\"status\":\"PREVIA\"",
+                "\"status\":\"ABERTA\"");
+        assertThat(secondPage.body().indexOf(previewId.toString()))
+                .isLessThan(secondPage.body().indexOf(openId.toString()));
+        assertThat(secondPage.body()).doesNotContain(closedId.toString(), checkedId.toString(),
+                previousYearId.toString(), otherCompanyPayrollId.toString(), "\"entries\"", "\"snapshot\"");
+
+        HttpResponse<String> defaults = send("GET", BASE + "?year=2026", null, adminToken);
+        assertStatus(defaults, HttpStatus.OK);
+        assertThat(defaults.body()).contains("\"page\":0", "\"size\":20", "\"totalElements\":4",
+                "\"totalPages\":1");
+        assertThat(defaults.body()).doesNotContain(previousYearId.toString(), otherCompanyPayrollId.toString(),
+                "\"entries\"", "\"snapshot\"");
+        assertThat(monthsInContent(defaults.body())).containsExactly(4, 3, 2, 1);
+
+        HttpResponse<String> maximumSize = send("GET", BASE + "?year=2026&size=100", null, adminToken);
+        assertStatus(maximumSize, HttpStatus.OK);
+        assertThat(maximumSize.body()).contains("\"page\":0", "\"size\":100", "\"totalElements\":4");
+
+        HttpResponse<String> clampedSize = send("GET", BASE + "?year=2026&size=101", null, adminToken);
+        assertStatus(clampedSize, HttpStatus.OK);
+        assertThat(clampedSize.body()).contains("\"page\":0", "\"size\":100", "\"totalElements\":4");
+
+        HttpResponse<String> noResultsPage = send("GET", BASE + "?year=2026&page=2&size=2", null, adminToken);
+        assertStatus(noResultsPage, HttpStatus.OK);
+        assertThat(noResultsPage.body()).contains("\"page\":2", "\"size\":2", "\"totalElements\":4",
+                "\"content\":[]");
+
+        HttpResponse<String> otherTenant = send("GET", BASE + "?year=2026", null, otherToken);
+        assertStatus(otherTenant, HttpStatus.OK);
+        assertThat(otherTenant.body()).contains("\"totalElements\":1", otherCompanyPayrollId.toString());
+        assertThat(otherTenant.body()).doesNotContain(openId.toString(), previewId.toString(),
+                checkedId.toString(), closedId.toString(), previousYearId.toString());
+
+        HttpResponse<String> attemptedTenantOverride = send("GET",
+                BASE + "?year=2026&companyId=" + otherCompanyId, null, adminToken);
+        assertStatus(attemptedTenantOverride, HttpStatus.OK);
+        assertThat(attemptedTenantOverride.body()).contains("\"totalElements\":4", closedId.toString());
+        assertThat(attemptedTenantOverride.body()).doesNotContain(otherCompanyPayrollId.toString());
+    }
+
+    @Test
+    void filtersAnnualHistoryByEachSupportedStatusAndRejectsUnknownStatus() throws Exception {
+        UUID openId = createPayroll(adminToken, 2026, 1);
+        UUID previewId = createPayrollWithStatus(adminToken, 2026, 2, "PREVIA");
+        UUID checkedId = createPayrollWithStatus(adminToken, 2026, 3, "CONFERIDA");
+        UUID closedId = createPayrollWithStatus(adminToken, 2026, 4, "FECHADA");
+        UUID otherCompanyPayrollId = createPayroll(otherToken, 2026, 12);
+
+        for (String status : new String[]{"ABERTA", "PREVIA", "CONFERIDA", "FECHADA"}) {
+            HttpResponse<String> response = send("GET", BASE + "?year=2026&status=" + status,
+                    null, adminToken);
+            assertStatus(response, HttpStatus.OK);
+            assertThat(response.body()).contains("\"totalElements\":1", "\"status\":\"" + status + "\"");
+            assertThat(response.body()).doesNotContain("\"entries\"", "\"snapshot\"",
+                    otherCompanyPayrollId.toString());
+            UUID expectedId = switch (status) {
+                case "ABERTA" -> openId;
+                case "PREVIA" -> previewId;
+                case "CONFERIDA" -> checkedId;
+                case "FECHADA" -> closedId;
+                default -> throw new IllegalStateException("Status esperado no teste");
+            };
+            assertThat(response.body()).contains(expectedId.toString());
+        }
+
+        assertStatus(send("GET", BASE + "?year=2026&status=INVALIDO", null, adminToken),
+                HttpStatus.BAD_REQUEST);
+    }
+
+    @Test
+    void validatesAnnualHistoryYearAndPaginationParameters() throws Exception {
+        createPayroll(adminToken, 2026, 1);
+
+        assertStatus(send("GET", BASE, null, adminToken), HttpStatus.BAD_REQUEST);
+        assertStatus(send("GET", BASE + "?month=1", null, adminToken), HttpStatus.BAD_REQUEST);
+        assertStatus(send("GET", BASE + "?year=0", null, adminToken), HttpStatus.BAD_REQUEST);
+        assertStatus(send("GET", BASE + "?year=10000", null, adminToken), HttpStatus.BAD_REQUEST);
+        assertStatus(send("GET", BASE + "?year=not-a-number", null, adminToken), HttpStatus.BAD_REQUEST);
+        assertStatus(send("GET", BASE + "?year=2026&month=1&status=ABERTA", null, adminToken),
+                HttpStatus.BAD_REQUEST);
+        assertStatus(send("GET", BASE + "?year=2026&page=-1", null, adminToken), HttpStatus.BAD_REQUEST);
+        assertStatus(send("GET", BASE + "?year=2026&page=not-a-number", null, adminToken),
+                HttpStatus.BAD_REQUEST);
+        assertStatus(send("GET", BASE + "?year=2026&size=0", null, adminToken), HttpStatus.BAD_REQUEST);
+        assertStatus(send("GET", BASE + "?year=2026&size=not-a-number", null, adminToken),
+                HttpStatus.BAD_REQUEST);
+    }
+
+    @Test
+    void yearAndMonthStillReturnTheCompletePayrollIncludingEntriesAndSnapshot() throws Exception {
+        HttpResponse<String> created = send("POST", BASE, PERIOD, adminToken);
+        assertStatus(created, HttpStatus.OK);
+        UUID payrollId = id(created.body());
+        HttpResponse<String> added = send("POST", BASE + "/" + payrollId + "/entries",
+                entry(workerId, "PROVENTO", "Rubrica de teste", "12.34"), adminToken);
+        assertStatus(added, HttpStatus.OK);
+        assertStatus(send("POST", BASE + "/" + payrollId + "/preview", null, adminToken), HttpStatus.OK);
+        assertStatus(send("POST", BASE + "/" + payrollId + "/check", null, adminToken), HttpStatus.OK);
+        assertStatus(send("POST", BASE + "/" + payrollId + "/close", null, adminToken), HttpStatus.OK);
+
+        HttpResponse<String> fetched = send("GET", BASE + PERIOD_QUERY, null, adminToken);
+        assertStatus(fetched, HttpStatus.OK);
+        assertThat(fetched.body()).contains("\"id\":\"" + payrollId + "\"",
+                "\"year\":2026", "\"month\":11", "\"status\":\"FECHADA\"",
+                "\"entries\":[", "\"description\":\"Rubrica de teste\"",
+                "\"snapshot\":{", "\"calculationVersion\":1", "\"simulationOnly\":true");
+    }
+
+    @Test
     void acceptsMaximumMonetaryAmountAndRejectsAnOverflowWithoutPersistingIt() throws Exception {
         UUID payrollId = createPayroll(adminToken);
         String path = BASE + "/" + payrollId;
@@ -245,6 +384,42 @@ class PayrollApiIntegrationTest {
         HttpResponse<String> response = send("POST", BASE, PERIOD, token);
         assertStatus(response, HttpStatus.OK);
         return id(response.body());
+    }
+
+    private UUID createPayroll(String token, int year, int month) throws Exception {
+        HttpResponse<String> response = send("POST", BASE,
+                "{\"year\":" + year + ",\"month\":" + month + "}", token);
+        assertStatus(response, HttpStatus.OK);
+        return id(response.body());
+    }
+
+    private UUID createPayrollWithStatus(String token, int year, int month, String status) throws Exception {
+        UUID payrollId = createPayroll(token, year, month);
+        String path = BASE + "/" + payrollId;
+        if ("PREVIA".equals(status) || "CONFERIDA".equals(status) || "FECHADA".equals(status)) {
+            assertStatus(send("POST", path + "/preview", null, token), HttpStatus.OK);
+        }
+        if ("CONFERIDA".equals(status) || "FECHADA".equals(status)) {
+            assertStatus(send("POST", path + "/check", null, token), HttpStatus.OK);
+        }
+        if ("FECHADA".equals(status)) {
+            assertStatus(send("POST", path + "/close", null, token), HttpStatus.OK);
+        }
+        return payrollId;
+    }
+
+    private List<Integer> monthsInContent(String body) {
+        int contentStart = body.indexOf("\"content\":[");
+        int contentEnd = body.indexOf("]", contentStart);
+        assertThat(contentStart).isNotNegative();
+        assertThat(contentEnd).isGreaterThan(contentStart);
+        Matcher matcher = Pattern.compile("\"month\":([0-9]+)")
+                .matcher(body.substring(contentStart, contentEnd));
+        List<Integer> months = new ArrayList<>();
+        while (matcher.find()) {
+            months.add(Integer.parseInt(matcher.group(1)));
+        }
+        return months;
     }
 
     private void createUser(Company company, String email, UserRole role) {
